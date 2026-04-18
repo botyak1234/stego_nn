@@ -1,50 +1,43 @@
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
-class BasicEncoder(nn.Module):
-    def __init__(self, data_depth, hidden_size=32):
-        """
-        data_depth: количество бит на пиксель (или каналов данных), которые мы прячем.
-        hidden_size: размер скрытых слоев (количество фильтров).
-        """
-        super(BasicEncoder, self).__init__()
-        
-        # Вход: 3 канала (RGB) + data_depth (каналы данных)
-        self.conv1 = nn.Sequential(
-            nn.Conv2d(3 + data_depth, hidden_size, kernel_size=3, padding=1),
-            nn.BatchNorm2d(hidden_size),
-            nn.ReLU(inplace=True)
+class ResidualBlock(nn.Module):
+    def __init__(self, channels):
+        super().__init__()
+        self.block = nn.Sequential(
+            nn.Conv2d(channels, channels, 3, padding=1),
+            nn.BatchNorm2d(channels),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(channels, channels, 3, padding=1),
+            nn.BatchNorm2d(channels)
         )
-        
-        self.conv2 = nn.Sequential(
-            nn.Conv2d(hidden_size, hidden_size, kernel_size=3, padding=1),
-            nn.BatchNorm2d(hidden_size),
-            nn.ReLU(inplace=True)
+
+    def forward(self, x):
+        return x + self.block(x)
+
+
+class ImprovedEncoder(nn.Module):
+    def __init__(self, data_depth=3, hidden=64):
+        super().__init__()
+
+        self.initial = nn.Conv2d(3 + data_depth, hidden, 3, padding=1)
+
+        self.res_blocks = nn.Sequential(
+            ResidualBlock(hidden),
+            ResidualBlock(hidden),
+            ResidualBlock(hidden),
+            ResidualBlock(hidden),
         )
-        
-        self.conv3 = nn.Sequential(
-            nn.Conv2d(hidden_size, hidden_size, kernel_size=3, padding=1),
-            nn.BatchNorm2d(hidden_size),
-            nn.ReLU(inplace=True)
-        )
-        
-        # Финальный слой возвращает 3 канала (RGB)
-        # Мы не используем Tanh/Sigmoid здесь, если нормализация делается снаружи,
-        # но для стабильности часто ставят Tanh, чтобы выход был в [-1, 1] или Sigmoid [0, 1]
-        self.final_conv = nn.Conv2d(hidden_size, 3, kernel_size=3, padding=1)
+
+        self.final = nn.Conv2d(hidden, 3, 1)
 
     def forward(self, image, data):
-        """
-        image: (batch_size, 3, H, W)
-        data: (batch_size, data_depth, H, W) - данные растянутые под размер картинки
-        """
-        # 1. Объединяем изображение и данные (Concatenation)
         x = torch.cat([image, data], dim=1)
-        
-        # 2. Прогоняем через свертки
-        x = self.conv1(x)
-        x = self.conv2(x)
-        x = self.conv3(x)
-        x = self.final_conv(x)
-        
-        return x
+
+        x = F.relu(self.initial(x))
+        x = self.res_blocks(x)
+
+        residual = torch.tanh(self.final(x)) * 0.05  # ↑ увеличили сигнал
+
+        return torch.clamp(image + residual, 0, 1)

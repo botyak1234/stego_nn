@@ -36,21 +36,23 @@ def extract_message(image_path, decoder_weights_path, max_chars=100):
     with torch.no_grad():
         extracted_data = decoder(stego_tensor)
         
-        # Переводим тензор в плоский массив битов
-        flat_extracted = extracted_data.view(-1).cpu().numpy()
+        # Получаем те же индексы, что и при встраивании
+        _, _, h, w = stego_tensor.shape
+        total_pixels = h * w
+        bits_count = max_chars * 8
         
-        # Рассчитываем, сколько битов нам нужно для max_chars (1 символ = 8 бит)
-        bits_to_read = max_chars * 8
-        if bits_to_read > len(flat_extracted):
-            bits_to_read = len(flat_extracted)
-            
-        # 4. Перевод битов обратно в текст
-        decoded_text = bits_to_text(flat_extracted[:bits_to_read])
+        # Генерируем ту же сетку индексов
+        indices = torch.linspace(0, total_pixels - 1, steps=bits_count).long()
+        
+        flat_extracted = extracted_data.view(-1)
+        
+        # Выбираем только те биты, которые находятся по нашим индексам
+        selected_bits = flat_extracted[indices].cpu().numpy()
+        
+        # 4. Перевод обратно в текст
+        decoded_text = bits_to_text(selected_bits)
 
-    print("\n--- Результат извлечения ---")
-    print(f"Извлеченный текст (первые {max_chars} символов):")
-    print(decoded_text)
-    print("----------------------------\n")
+    print(f"Извлечено: {decoded_text}")
 
 if __name__ == "__main__":
     # Укажите путь к картинке с секретом и путь к весам декодера
